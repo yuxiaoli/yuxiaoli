@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import profile_quotas as quotas
 import xml.etree.ElementTree as ET
 
-from profile_quotas import UTC, cloudflare, countdown_label, github_snapshot, paid_window, profile_rows, publish, query, render, safe
+from profile_quotas import github_minutes, UTC, cloudflare, countdown_label, github_snapshot, paid_window, profile_rows, publish, query, render, safe
 
 NOW = dt.datetime(2026, 11, 23, 12, tzinfo=UTC)
 CF = {'plan':'paid','account':'f'*32,'start':'2026-11-15T00:00:00Z','reset':'2026-12-15T00:00:00Z'}
@@ -177,3 +177,28 @@ class Quotas(unittest.TestCase):
         self.assertIn('dimensions { date }',quotas.CPU)
         self.assertIn('orderBy:[date_ASC]',quotas.CPU)
         self.assertIn('date_geq:$start,date_leq:$end',quotas.CPU)
+
+
+class GithubBillingLiveTests(unittest.TestCase):
+    def test_linux_and_windows_share_one_track(self):
+        qs = {'usageItems': [
+            {'product':'Actions','unitType':'minutes','sku':'Actions Linux','quantity':2878},
+            {'product':'Actions','unitType':'minutes','sku':'Actions Windows','grossQuantity':295},
+            {'product':'Packages','unitType':'gb','sku':'Private','quantity':99},
+        ]}
+        row = github_minutes(qs, NOW)
+        self.assertEqual(row['total'], 3173)
+        self.assertEqual(len(row['groups']), 2)
+        svg = render(profile_rows(row, None, None), NOW)
+        self.assertIn('Linux 2,878 / Windows 295', svg)
+        self.assertIn('#40c463', svg)
+        self.assertIn('#a371f7', svg)
+        self.assertNotIn('Private', svg)
+        ET.fromstring(svg)
+
+    def test_empty_or_invalid_github_is_unavailable(self):
+        with self.assertRaises(ValueError):
+            github_minutes({'usageItems': []}, NOW)
+        with self.assertRaises(ValueError):
+            github_minutes({'usageItems': [{'product':'Actions','unitType':'minutes',
+                           'sku':'Actions Linux','quantity':-1}]}, NOW)

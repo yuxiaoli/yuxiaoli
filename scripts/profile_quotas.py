@@ -89,6 +89,46 @@ def github_snapshot(item, now):
     return pct, 100, label, None
 
 
+def github_billing(token, now, get=OPEN):
+    """Get calendar-month metered Actions minutes, not remaining allowance."""
+    if not token or now.utcoffset() != dt.timedelta(0):
+        raise ValueError('GitHub billing unavailable')
+    path = f'https://api.github.com/users/yuxiaoli/settings/billing/usage?year={now.year}&month={now.month}'
+    request = urllib.request.Request(path, headers={
+        'Authorization': 'Bearer ' + token,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2026-03-10',
+        'User-Agent': 'profile-quota-card',
+    })
+    with get(request, timeout=15) as response:
+        if response.headers.get('Link'):
+            raise ValueError('Unexpected paginated GitHub billing response')
+        payload = json.load(response)
+    return github_minutes(payload, now)
+
+
+def github_minutes(payload, now):
+    groups = {'Linux': 0, 'Windows': 0, 'Other': 0}
+    seen = False
+    for item in payload['usageItems']:
+        if item['product'].casefold() != 'actions' or item['unitType'].casefold() != 'minutes':
+            continue
+        quantity = item.get('grossQuantity', item.get('quantity'))
+        if not number(quantity):
+            raise ValueError('Invalid GitHub Actions usage')
+        sku = item['sku'].casefold()
+        group = next((k for k in ('Linux', 'Windows') if k.casefold() in sku), 'Other')
+        groups[group] += quantity
+        seen = True
+    if not seen:
+        raise ValueError('No GitHub Actions minutes reported')
+    total = sum(groups.values())
+    shown = [(k, v) for k, v in groups.items() if k != 'Other' or v]
+    detail = ' / '.join(f'{k} {v:,.0f}' for k, v in shown)
+    label = f'{detail} | {now:%b %Y} UTC'
+    return {'label': label, 'groups': shown, 'total': total}
+
+
 def graphql_account(body, args, token):
     req = urllib.request.Request(CF, data=json.dumps({'query':body,'variables':args}).encode(),
         headers={'Content-Type':'application/json','Authorization':'Bearer '+token})
@@ -203,6 +243,15 @@ def render(rows, now, cf_observed=None):
         lines.append(f'<rect x="14" y="{track_y}" width="452" height="{track_height}" rx="{track_radius}" fill="#8b949e" opacity=".30"/>')
         if row is None:
             msg = 'Unavailable'
+        elif isinstance(row, dict):
+            msg = row['label']
+            colors = {'Linux': '#40c463', 'Windows': '#a371f7', 'Other': '#8b949e'}
+            offset = 14.0
+            for group, minutes in row['groups']:
+                if minutes and row['total']:
+                    width = 452 * minutes / row['total']
+                    lines.append(f'<rect x="{offset:.2f}" y="{track_y}" width="{width:.2f}" height="{track_height}" fill="{colors[group]}"/>')
+                    offset += width
         else:
             used, cap, label, reset = row
             msg = label if reset is None else f'{label} | resets in {countdown_label(reset, now)}'
@@ -213,7 +262,7 @@ def render(rows, now, cf_observed=None):
     return '\n'.join(lines+['</svg>',''])
 
 def profile_rows(actions, containers, kv_writes, *, kv_reads=None, browser_run=None):
-    return [('GitHub Actions (included compute snapshot)', actions),
+    return [('GitHub Actions (metered minutes by runner)' if isinstance(actions, dict) else 'GitHub Actions (included compute snapshot)', actions),
             ('Cloudflare Containers', containers),
             ('Cloudflare KV reads', kv_reads),
             ('Cloudflare KV writes', kv_writes),
@@ -231,7 +280,8 @@ def main():
     now = dt.datetime.now(UTC)
     cf = safe(json.loads,os.environ.get('PROFILE_CF_QUOTA','')) or {}
     token = os.environ.get('PROFILE_CF_ANALYTICS_TOKEN','')
-    github_row = safe(github_snapshot, GITHUB_BILLING_SNAPSHOT, now)
+    github_token = os.environ.get('GITHUB_BILLING_TOKEN', '')
+    github_row = safe(github_billing, github_token, now)
     # On cycle rollover Cloudflare may not have published rows yet. An empty
     # series stays unknown, and publish() preserves the previous dated card.
     cf_results = {kind:safe(cloudflare,cf,now,token,kind) for kind in ('cpu','kv','kv_reads','browser')}
