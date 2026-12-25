@@ -2,12 +2,12 @@
 <style>text{font:13px system-ui;fill:#24292f}.muted{fill:#57606a;font-size:11px}@media(prefers-color-scheme:dark){text{fill:#c9d1d9}.muted{fill:#8b949e}}</style>
 <text x="14" y="22" font-weight="600">Service quota usage</text>
 <text class="muted" x="466" y="22" text-anchor="end">Cloudflare as of Dec 23, 04:07 UTC</text>
-<text x="14" y="54">GitHub Actions (metered minutes by runner)</text>
+<text x="14" y="54">GitHub Actions</text>
 <rect x="14" y="82.875" width="452" height="5.25" rx="2.625" fill="#8b949e" opacity=".30"/>
 <rect x="14.00" y="82.875" width="405.06" height="5.25" fill="#40c463"/>
 <rect x="419.06" y="82.875" width="45.20" height="5.25" fill="#a371f7"/>
 <rect x="464.26" y="82.875" width="1.74" height="5.25" fill="#8b949e"/>
-<text class="muted" x="14" y="72">Linux 3,262 / Windows 364 / Other 14 | Dec 2026 UTC</text>
+<text class="muted" x="14" y="72">Linux 3,262 min / Windows 364 min / Other 14 min | Dec 2026 UTC</text>
 <text x="14" y="119">Cloudflare Containers</text>
 <rect x="14" y="147.875" width="452" height="5.25" rx="2.625" fill="#8b949e" opacity=".30"/>
 <rect x="14" y="147.875" width="211.74" height="5.25" rx="2.625" fill="#056dff"/>

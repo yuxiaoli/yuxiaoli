@@ -190,11 +190,46 @@ class GithubBillingLiveTests(unittest.TestCase):
         self.assertEqual(row['total'], 3173)
         self.assertEqual(len(row['groups']), 2)
         svg = render(profile_rows(row, None, None), NOW)
-        self.assertIn('Linux 2,878 / Windows 295', svg)
+        self.assertIn('Linux 2,878 min / Windows 295 min | Nov 2026 UTC', svg)
         self.assertIn('#40c463', svg)
         self.assertIn('#a371f7', svg)
         self.assertNotIn('Private', svg)
         ET.fromstring(svg)
+
+    def test_runner_segments_scale_against_3000_or_total(self):
+        for linux, windows, other in [(900, 450, 150), (1800, 900, 300),
+                                       (3262, 364, 14), (0, 0, 0)]:
+            with self.subTest(linux=linux, windows=windows, other=other):
+                groups = [('Linux', linux), ('Windows', windows), ('macOS', other)]
+                row = github_minutes({'usageItems': [
+                    {'product':'Actions','unitType':'minutes',
+                     'sku':f'Actions {name}','quantity':minutes}
+                    for name, minutes in groups]}, NOW)
+                root = ET.fromstring(render(profile_rows(row,None,None),NOW))
+                self.assertIn('GitHub Actions', [t.text for t in root.findall('{*}text')])
+                self.assertNotIn('GitHub Actions (metered minutes by runner)',
+                                 [t.text for t in root.findall('{*}text')])
+                self.assertIn(f'Linux {linux:,} min / Windows {windows:,} min',
+                              row['label'])
+                if other:
+                    self.assertIn(f'Other {other:,} min', row['label'])
+                track = [r for r in root.findall('{*}rect') if r.get('y') == '82.875']
+                self.assertEqual(track[0].get('width'), '452')
+                self.assertEqual(track[0].get('opacity'), '.30')
+                segments = track[1:]
+                self.assertEqual(len(segments), sum(n>0 for _,n in groups))
+                offset=14
+                scale=max(3000, row['total'])
+                colors=['#40c463','#a371f7','#8b949e']
+                for rect, (color, (_,minutes)) in zip(
+                    segments, [(c,g) for c,g in zip(colors,groups) if g[1]]
+                ):
+                    self.assertAlmostEqual(float(rect.get('x')), offset, places=2)
+                    self.assertAlmostEqual(float(rect.get('width')), 452*minutes/scale, delta=.011)
+                    self.assertEqual(rect.get('fill'),color)
+                    offset += float(rect.get('width'))
+                    self.assertLessEqual(offset,466.00001)
+                self.assertAlmostEqual(offset,14+452*row['total']/scale,delta=.011)
 
     def test_empty_or_invalid_github_is_unavailable(self):
         with self.assertRaises(ValueError):

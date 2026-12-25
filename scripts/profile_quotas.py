@@ -8,6 +8,7 @@ import urllib.request
 
 UTC = dt.timezone.utc
 CF = 'https://api.cloudflare.com/client/v4/graphql'
+GITHUB_ACTIONS_TRACK_MINUTES = 3000
 # Owner's signed-in GitHub Billing Overview and Actions Usage reading.
 # Both values are frozen at the same observation, not sampled by this workflow.
 GITHUB_BILLING_SNAPSHOT = {
@@ -124,7 +125,7 @@ def github_minutes(payload, now):
         raise ValueError('No GitHub Actions minutes reported')
     total = sum(groups.values())
     shown = [(k, v) for k, v in groups.items() if k != 'Other' or v]
-    detail = ' / '.join(f'{k} {v:,.0f}' for k, v in shown)
+    detail = ' / '.join(f'{k} {v:,.0f} min' for k, v in shown)
     label = f'{detail} | {now:%b %Y} UTC'
     return {'label': label, 'groups': shown, 'total': total}
 
@@ -246,12 +247,18 @@ def render(rows, now, cf_observed=None):
         elif isinstance(row, dict):
             msg = row['label']
             colors = {'Linux': '#40c463', 'Windows': '#a371f7', 'Other': '#8b949e'}
+            # Below 3,000 minutes, the unused portion stays visible as gray.
+            # Above that display baseline, normalize to total metered minutes.
+            scale = max(GITHUB_ACTIONS_TRACK_MINUTES, row['total'])
+            cumulative = 0
             offset = 14.0
             for group, minutes in row['groups']:
-                if minutes and row['total']:
-                    width = 452 * minutes / row['total']
+                if minutes:
+                    cumulative += minutes
+                    end = round(14 + 452 * min(1, cumulative / scale), 2)
+                    width = end - offset
                     lines.append(f'<rect x="{offset:.2f}" y="{track_y}" width="{width:.2f}" height="{track_height}" fill="{colors[group]}"/>')
-                    offset += width
+                    offset = end
         else:
             used, cap, label, reset = row
             msg = label if reset is None else f'{label} | resets in {countdown_label(reset, now)}'
@@ -262,7 +269,7 @@ def render(rows, now, cf_observed=None):
     return '\n'.join(lines+['</svg>',''])
 
 def profile_rows(actions, containers, kv_writes, *, kv_reads=None, browser_run=None):
-    return [('GitHub Actions (metered minutes by runner)' if isinstance(actions, dict) else 'GitHub Actions (included compute snapshot)', actions),
+    return [('GitHub Actions', actions),
             ('Cloudflare Containers', containers),
             ('Cloudflare KV reads', kv_reads),
             ('Cloudflare KV writes', kv_writes),
